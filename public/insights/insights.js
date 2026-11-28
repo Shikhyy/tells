@@ -90,6 +90,10 @@ function render() {
     return;
   }
   mount.innerHTML = data.cards.map(cardHtml).join("");
+  if (Array.isArray(data.capped_days) && data.capped_days.length) {
+    const days = data.capped_days.map((d) => `${escapeHtml(d.day)} (${fmt(d.observed)} submitted, ${fmt(d.kept)} counted)`).join("; ");
+    mount.insertAdjacentHTML("afterbegin", `<p class="fineprint volume-note">Unusual submission volume: ${days}. One day counts at most a fixed multiple of a typical day, so a flood cannot move these figures.</p>`);
+  }
   if (location.hash.startsWith("#card-")) document.getElementById(location.hash.slice(1))?.scrollIntoView();
 }
 
