@@ -14,6 +14,43 @@ export function windowStart(now, days) {
   return start.toISOString().slice(0, 10);
 }
 
+// Report poisoning limit (#123): insights aggregate unauthenticated submissions, so one
+// flooding day must not move a card. Without a per-source key (a deliberate decision, see
+// THREAT_MODEL.md) the only honest handle is volume: a day may count at most BURST_MULTIPLE
+// times a typical day, and a typical small day is never capped below DAY_FLOOR runs. An
+// over-cap day is scaled down across every dimension at once, and the payload names it in
+// capped_days so the page can say what happened.
+export const DAY_FLOOR = 25;
+export const BURST_MULTIPLE = 3;
+
+export function capBurstDays(rows) {
+  const totals = new Map();
+  for (const row of rows) {
+    if (row.dim === "total" && row.k === "all") {
+      totals.set(row.day, (totals.get(row.day) || 0) + Number(row.n || 0));
+    }
+  }
+  if (totals.size === 0) return { rows, capped: [] };
+  const ordered = [...totals.values()].sort((a, b) => a - b);
+  const typical = ordered[Math.floor((ordered.length - 1) / 2)];
+  const cap = Math.max(DAY_FLOOR, BURST_MULTIPLE * typical);
+  const factor = new Map();
+  const capped = [];
+  for (const [day, total] of totals) {
+    if (total > cap) {
+      factor.set(day, cap / total);
+      capped.push({ day, observed: total, kept: cap });
+    }
+  }
+  if (!capped.length) return { rows, capped };
+  return {
+    rows: rows.map((row) => (factor.has(row.day)
+      ? { ...row, n: Math.max(0, Math.round(Number(row.n || 0) * factor.get(row.day))) }
+      : row)),
+    capped
+  };
+}
+
 function tally(rows) {
   const map = new Map();
   for (const row of rows) {
@@ -31,9 +68,11 @@ function top(list, count) {
 }
 
 export function buildInsights(rows, windowDays, now = new Date()) {
-  const { dim, total } = tally(rows);
+  const { rows: counted, capped } = capBurstDays(rows);
+  const { dim, total } = tally(counted);
   const asOf = now.toISOString().slice(0, 10);
   const label = { sample: total, window_days: windowDays, as_of: asOf, note: SAMPLE_LABEL };
+  if (capped.length) label.capped_days = capped;
   const card = (id, title, headline, data, extra = {}) => ({
     id,
     title,

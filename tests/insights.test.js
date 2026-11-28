@@ -140,3 +140,34 @@ describe("insights routes", () => {
     expect(await response.json()).toMatchObject({ enabled: false, empty: true });
   });
 });
+
+describe("burst capping (#123)", () => {
+  it("caps a flooding day so one burst cannot move a card", () => {
+    const days = ["2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-21", "2026-11-22", "2026-11-23"];
+    const base = days.flatMap((day) => [
+      row("total", "all", 10, day),
+      row("reason", "ua_mismatch", 6, day),
+      row("reason", "missing_accept", 4, day),
+      row("class", "likely_human", 10, day),
+      row("score", "8", 10, day)
+    ]);
+    const burst = [
+      row("total", "all", 500, "2026-11-24"),
+      row("reason", "crafted_x", 500, "2026-11-24"),
+      row("class", "likely_human", 500, "2026-11-24"),
+      row("score", "9", 500, "2026-11-24")
+    ];
+    const out = buildInsights([...base, ...burst], 30, NOW);
+    const reasons = out.cards.find((c) => c.id === "reasons").data.reasons;
+    expect(reasons[0].id).toBe("ua_mismatch");
+    expect(reasons.find((r) => r.id === "crafted_x").runs).toBeLessThanOrEqual(30);
+    expect(out.capped_days).toEqual([{ day: "2026-11-24", observed: 500, kept: 30 }]);
+    expect(out.sample).toBe(100);
+  });
+
+  it("leaves a normal day alone", () => {
+    const out = buildInsights(rows, 30, NOW);
+    expect(out.capped_days).toBeUndefined();
+    expect(out.sample).toBe(100);
+  });
+});
